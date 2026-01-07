@@ -307,13 +307,16 @@ export function checkForbiddenMove(
     return null;
   }
 
+  // 创建 board 的深拷贝，避免直接修改原始 board
+  const boardCopy = board.map(row => [...row]);
+
   // 临时放置棋子
-  board[row]![col] = player;
+  boardCopy[row]![col] = player;
 
   const forbiddenTypes: ForbiddenType[] = [];
 
   // 检查长连禁手
-  if (checkOverline(board, row, col, player)) {
+  if (checkOverline(boardCopy, row, col, player)) {
     forbiddenTypes.push(ForbiddenType.OVERLINE);
   }
 
@@ -321,7 +324,7 @@ export function checkForbiddenMove(
   let fourCount = 0;
   const directions: Array<[number, number]> = [[0, 1], [1, 0], [1, 1], [1, -1]];
   for (const [dr, dc] of directions) {
-    if (checkFourInDirection(board, row, col, dr, dc, player)) {
+    if (checkFourInDirection(boardCopy, row, col, dr, dc, player)) {
       fourCount++;
     }
   }
@@ -330,12 +333,9 @@ export function checkForbiddenMove(
   }
 
   // 检查三三禁手 - 使用更全面的方法
-  if (checkThreeThree(board, row, col, player)) {
+  if (checkThreeThree(boardCopy, row, col, player)) {
     forbiddenTypes.push(ForbiddenType.THREE_THREE);
   }
-
-  // 移除临时棋子
-  board[row]![col] = null;
 
   if (forbiddenTypes.length > 0) {
     return {
@@ -541,4 +541,46 @@ function removeDuplicates(positions: Position[]): Position[] {
   }
 
   return result;
+}
+
+// ==================== 局部检测函数（性能优化）====================
+
+// 获取落子位置周围形成四的棋子位置（仅检测落子点相关的方向）
+export function getFourPositionsAround(
+  board: PieceType[][],
+  row: number,
+  col: number,
+  player: PlayerColor
+): Position[] {
+  const positions: Position[] = [];
+  const directions: Array<[number, number]> = [[0, 1], [1, 0], [1, 1], [1, -1]];
+
+  for (const [dr, dc] of directions) {
+    if (checkFourInDirection(board, row, col, dr, dc, player)) {
+      const linePositions = getLinePositions(board, row, col, dr, dc, player, 4);
+      positions.push(...linePositions);
+    }
+  }
+
+  return removeDuplicates(positions);
+}
+
+// 获取落子位置周围形成活三的棋子位置（仅检测落子点相关的方向）
+export function getThreePositionsAround(
+  board: PieceType[][],
+  row: number,
+  col: number,
+  player: PlayerColor
+): Position[] {
+  const positions: Position[] = [];
+  const directions: Array<[number, number]> = [[0, 1], [1, 0], [1, 1], [1, -1]];
+
+  for (const [dr, dc] of directions) {
+    if (isLiveThreeInDirection(board, row, col, dr, dc, player)) {
+      const linePositions = getLinePositions(board, row, col, dr, dc, player, 3);
+      positions.push(...linePositions);
+    }
+  }
+
+  return removeDuplicates(positions);
 }

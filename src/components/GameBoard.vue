@@ -41,8 +41,6 @@
             >
               <div v-if="cell" class="piece" :class="cell">
                 <div class="piece-inner"></div>
-                <div v-if="isThreePosition(rowIndex, colIndex)" class="line-mark three-mark">三</div>
-                <div v-if="isFourPosition(rowIndex, colIndex)" class="line-mark four-mark">四</div>
               </div>
               <div v-else-if="showForbidden && isForbiddenMove(rowIndex, colIndex)" class="forbidden-mark">
                 ✕
@@ -66,8 +64,6 @@ const props = defineProps<{
   currentPlayer: 'black' | 'white';
   showForbidden?: boolean;
   isPlayerTurn?: boolean;
-  threePositions?: Position[];
-  fourPositions?: Position[];
 }>();
 
 const emit = defineEmits<{
@@ -84,18 +80,6 @@ const isForbiddenMove = (row: number, col: number): boolean => {
 
   const forbidden = checkForbiddenMove(props.board, row, col, props.currentPlayer);
   return forbidden !== null;
-};
-
-// 检查是否是活三位置
-const isThreePosition = (row: number, col: number): boolean => {
-  if (!props.threePositions) return false;
-  return props.threePositions.some(pos => pos.row === row && pos.col === col);
-};
-
-// 检查是否是活四位置
-const isFourPosition = (row: number, col: number): boolean => {
-  if (!props.fourPositions) return false;
-  return props.fourPositions.some(pos => pos.row === row && pos.col === col);
 };
 
 const handleCellClick = (row: number, col: number) => {

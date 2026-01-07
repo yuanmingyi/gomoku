@@ -23,8 +23,6 @@
           :currentPlayer="currentPlayer"
           :showForbidden="showForbidden"
           :isPlayerTurn="!isAITurn"
-          :threePositions="blackThreePositions"
-          :fourPositions="blackFourPositions"
           @move="handleMove"
         />
       </div>
@@ -40,10 +38,11 @@ import {
   createInitialBoard,
   checkWin,
   checkForbiddenMove,
+  checkOverline,
   isBoardFull,
   getOpponent,
-  getThreePositions,
-  getFourPositions
+  getThreePositionsAround,
+  getFourPositionsAround
 } from './utils/gameLogic';
 import { getAIMove } from './utils/aiPlayer';
 import type { PieceType, PlayerColor, Position } from './types/game';
@@ -65,17 +64,6 @@ const aiColor = computed(() => getOpponent(playerColor.value));
 
 // 是否是AI的回合
 const isAITurn = computed(() => currentPlayer.value === aiColor.value && gameStarted.value && !gameOver.value);
-
-// 计算黑棋的活三和活四位置（用于调试）
-const blackThreePositions = computed(() => {
-  if (currentPlayer.value !== 'black') return [];
-  return getThreePositions(board.value, 'black');
-});
-
-const blackFourPositions = computed(() => {
-  if (currentPlayer.value !== 'black') return [];
-  return getFourPositions(board.value, 'black');
-});
 
 const handleSelectColor = (color: PlayerColor) => {
   playerColor.value = color;
@@ -114,15 +102,6 @@ const handleMove = (row: number, col: number) => {
   if (isAITurn.value) return; // AI回合时禁止玩家操作
   if (!board.value[row] || board.value[row]?.[col] !== null) return;
 
-  // 检查禁手
-  if (currentPlayer.value === 'black') {
-    const forbidden = checkForbiddenMove(board.value, row, col, currentPlayer.value);
-    if (forbidden) {
-      alert(`禁手！不能在此处落子（${forbidden.type}）`);
-      return;
-    }
-  }
-
   makeMove(row, col);
 };
 
@@ -132,6 +111,44 @@ const makeMove = (row: number, col: number) => {
     board.value[row][col] = currentPlayer.value;
   }
   lastMove.value = { row, col };
+
+  // 检查黑棋是否落在禁手位置（禁手判负）
+  if (currentPlayer.value === 'black') {
+    const forbidden = checkForbiddenMove(board.value, row, col, currentPlayer.value);
+    if (forbidden) {
+      gameOver.value = true;
+      winner.value = 'white'; // 黑棋禁手，白棋胜
+      alert(`黑棋禁手！（${forbidden.type}）白棋获胜！`);
+      return;
+    }
+
+    // 黑棋落子后，检测并输出活三、四、长连信息（使用局部检测优化性能）
+    console.log('═══════════════════════════════════════');
+    console.log('⚫ 黑棋落子位置:', { row, col });
+
+    // 检测长连（六个或更多）
+    if (checkOverline(board.value, row, col, 'black')) {
+      console.log('🚨 检测到长连！:', { row, col });
+    }
+
+    // 检测活四和冲四（仅检测落子位置周围）
+    const fourPositions = getFourPositionsAround(board.value, row, col, 'black');
+    if (fourPositions.length > 0) {
+      console.log('4️⃣ 检测到四子位置:', fourPositions);
+    } else {
+      console.log('4️⃣ 未检测到四子');
+    }
+
+    // 检测活三（仅检测落子位置周围）
+    const threePositions = getThreePositionsAround(board.value, row, col, 'black');
+    if (threePositions.length > 0) {
+      console.log('3️⃣ 检测到活三位置:', threePositions);
+    } else {
+      console.log('3️⃣ 未检测到活三');
+    }
+
+    console.log('═══════════════════════════════════════');
+  }
 
   // 检查胜负
   if (checkWin(board.value, row, col, currentPlayer.value)) {

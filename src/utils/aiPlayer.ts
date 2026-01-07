@@ -15,35 +15,30 @@ function evaluatePosition(
   const opponent = getOpponent(player);
   let score = 0;
 
+  // 创建board的深拷贝，避免直接修改Vue响应式对象
+  const boardCopy = board.map(r => [...r]);
+
   // 临时放置棋子
-  if (board[row]) {
-    board[row][col] = player;
+  if (boardCopy[row]) {
+    boardCopy[row][col] = player;
   }
 
   // 检查四个方向
   const directions: Array<[number, number]> = [[0, 1], [1, 0], [1, 1], [1, -1]];
 
   for (const [dr, dc] of directions) {
-    const { count, openEnds } = countLine(board, row, col, dr, dc, player);
+    const { count, openEnds } = countLine(boardCopy, row, col, dr, dc, player);
     score += getLineScore(count, openEnds, true);
   }
 
-  // 移除临时棋子
-  if (board[row]) {
-    board[row][col] = null;
-  }
-
   // 同时评估阻挡对手的重要性
-  if (board[row]) {
-    board[row][col] = opponent;
+  if (boardCopy[row]) {
+    boardCopy[row][col] = opponent;
   }
   let blockScore = 0;
   for (const [dr, dc] of directions) {
-    const { count, openEnds } = countLine(board, row, col, dr, dc, opponent);
+    const { count, openEnds } = countLine(boardCopy, row, col, dr, dc, opponent);
     blockScore += getLineScore(count, openEnds, false);
-  }
-  if (board[row]) {
-    board[row][col] = null;
   }
 
   // 进攻和防守的权重
@@ -150,7 +145,7 @@ export function getAIMove(board: PieceType[][], aiColor: PlayerColor): Position 
   let isEmpty = true;
   for (let i = 0; i < BOARD_SIZE; i++) {
     for (let j = 0; j < BOARD_SIZE; j++) {
-      if (board[i]?.[j] !== null) {
+      if (board[i]![j] !== null) {
         isEmpty = false;
         break;
       }
