@@ -127,30 +127,6 @@ function checkFourInDirection(
   return withGap.count === 4 && withGap.openEnds >= 1;
 }
 
-// 检查特定方向是否形成活三
-function checkThreeInDirection(
-  board: PieceType[][],
-  row: number,
-  col: number,
-  dr: number,
-  dc: number,
-  player: PlayerColor
-): boolean {
-  // 检查连续三子，且两端开放
-  const continuous = countContinuous(board, row, col, dr, dc, player);
-  if (continuous.count === 3 && continuous.openEnds === 2) {
-    return true;
-  }
-
-  // 检查跳过一个空位的三子模式（如 ●●○●），且两端开放
-  const withGap = countWithOneGap(board, row, col, dr, dc, player);
-  if (withGap.count === 3 && withGap.openEnds === 2) {
-    return true;
-  }
-
-  return false;
-}
-
 // 计算连续的棋子数和两端状态
 function countContinuous(
   board: PieceType[][],
@@ -391,28 +367,6 @@ function isLiveThreeInDirection(
   return false;
 }
 
-// 获取所有禁手位置
-export function getAllForbiddenMoves(board: PieceType[][], player: PlayerColor): Position[] {
-  const forbiddenMoves: Position[] = [];
-
-  if (player !== 'black') {
-    return forbiddenMoves;
-  }
-
-  for (let row = 0; row < BOARD_SIZE; row++) {
-    for (let col = 0; col < BOARD_SIZE; col++) {
-      if (isEmptyPosition(board, row, col)) {
-        const forbidden = checkForbiddenMove(board, row, col, player);
-        if (forbidden) {
-          forbiddenMoves.push(forbidden.position);
-        }
-      }
-    }
-  }
-
-  return forbiddenMoves;
-}
-
 // 检查棋盘是否已满
 export function isBoardFull(board: PieceType[][]): boolean {
   for (let row = 0; row < BOARD_SIZE; row++) {
@@ -425,123 +379,6 @@ export function isBoardFull(board: PieceType[][]): boolean {
   return true;
 }
 
-// 获取所有形成活三的棋子位置
-export function getThreePositions(board: PieceType[][], player: PlayerColor): Position[] {
-  const positions: Position[] = [];
-  const directions: Array<[number, number]> = [[0, 1], [1, 0], [1, 1], [1, -1]];
-
-  for (let row = 0; row < BOARD_SIZE; row++) {
-    for (let col = 0; col < BOARD_SIZE; col++) {
-      if (board[row]?.[col] !== player) continue;
-
-      // 检查每个方向是否形成活三
-      for (const [dr, dc] of directions) {
-        if (checkThreeInDirection(board, row, col, dr, dc, player)) {
-          // 收集这个方向上的所有棋子位置
-          const linePositions = getLinePositions(board, row, col, dr, dc, player, 3);
-          positions.push(...linePositions);
-        }
-      }
-    }
-  }
-
-  // 去重
-  return removeDuplicates(positions);
-}
-
-// 获取所有形成活四或冲四的棋子位置
-export function getFourPositions(board: PieceType[][], player: PlayerColor): Position[] {
-  const positions: Position[] = [];
-  const directions: Array<[number, number]> = [[0, 1], [1, 0], [1, 1], [1, -1]];
-
-  for (let row = 0; row < BOARD_SIZE; row++) {
-    for (let col = 0; col < BOARD_SIZE; col++) {
-      if (board[row]?.[col] !== player) continue;
-
-      // 检查每个方向是否形成四
-      for (const [dr, dc] of directions) {
-        if (checkFourInDirection(board, row, col, dr, dc, player)) {
-          // 收集这个方向上的所有棋子位置
-          const linePositions = getLinePositions(board, row, col, dr, dc, player, 4);
-          positions.push(...linePositions);
-        }
-      }
-    }
-  }
-
-  // 去重
-  return removeDuplicates(positions);
-}
-
-// 获取某个方向上形成N连的棋子位置
-function getLinePositions(
-  board: PieceType[][],
-  row: number,
-  col: number,
-  dr: number,
-  dc: number,
-  player: PlayerColor,
-  _targetCount: number
-): Position[] {
-  // 使用与 countWithOneGap 相同的逻辑收集位置
-  let positions: Array<{row: number, col: number}> = [];
-  let gapUsed = false;
-
-  // 向正方向查找
-  let i = 0;
-  while (i <= 5) {
-    const newRow = row + dr * i;
-    const newCol = col + dc * i;
-    if (!isValidPosition(newRow, newCol)) break;
-
-    const cell = board[newRow]?.[newCol];
-    if (cell === player) {
-      positions.push({ row: newRow, col: newCol });
-    } else if (cell === null && !gapUsed) {
-      gapUsed = true;
-    } else {
-      break;
-    }
-    i++;
-  }
-
-  // 向反方向查找
-  gapUsed = false;
-  let j = 1;
-  while (j <= 5) {
-    const newRow = row - dr * j;
-    const newCol = col - dc * j;
-    if (!isValidPosition(newRow, newCol)) break;
-
-    const cell = board[newRow]?.[newCol];
-    if (cell === player) {
-      positions.push({ row: newRow, col: newCol });
-    } else if (cell === null && !gapUsed) {
-      gapUsed = true;
-    } else {
-      break;
-    }
-    j++;
-  }
-
-  return positions.map(p => ({ row: p.row, col: p.col }));
-}
-
-// 去重
-function removeDuplicates(positions: Position[]): Position[] {
-  const seen = new Set<string>();
-  const result: Position[] = [];
-
-  for (const pos of positions) {
-    const key = `${pos.row}-${pos.col}`;
-    if (!seen.has(key)) {
-      seen.add(key);
-      result.push(pos);
-    }
-  }
-
-  return result;
-}
 
 // ==================== 局部检测函数（性能优化）====================
 
@@ -557,12 +394,60 @@ export function getFourPositionsAround(
 
   for (const [dr, dc] of directions) {
     if (checkFourInDirection(board, row, col, dr, dc, player)) {
-      const linePositions = getLinePositions(board, row, col, dr, dc, player, 4);
+      // 收集这个方向上的棋子位置
+      const linePositions: Position[] = [];
+      let gapUsed = false;
+
+      // 向正方向查找
+      let i = 0;
+      while (i <= 5) {
+        const newRow = row + dr * i;
+        const newCol = col + dc * i;
+        if (!isValidPosition(newRow, newCol)) break;
+        const cell = board[newRow]?.[newCol];
+        if (cell === player) {
+          linePositions.push({ row: newRow, col: newCol });
+        } else if (cell === null && !gapUsed) {
+          gapUsed = true;
+        } else {
+          break;
+        }
+        i++;
+      }
+
+      // 向反方向查找
+      gapUsed = false;
+      let j = 1;
+      while (j <= 5) {
+        const newRow = row - dr * j;
+        const newCol = col - dc * j;
+        if (!isValidPosition(newRow, newCol)) break;
+        const cell = board[newRow]?.[newCol];
+        if (cell === player) {
+          linePositions.push({ row: newRow, col: newCol });
+        } else if (cell === null && !gapUsed) {
+          gapUsed = true;
+        } else {
+          break;
+        }
+        j++;
+      }
+
       positions.push(...linePositions);
     }
   }
 
-  return removeDuplicates(positions);
+  // 去重
+  const seen = new Set<string>();
+  const result: Position[] = [];
+  for (const pos of positions) {
+    const key = `${pos.row}-${pos.col}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(pos);
+    }
+  }
+  return result;
 }
 
 // 获取落子位置周围形成活三的棋子位置（仅检测落子点相关的方向）
@@ -577,10 +462,58 @@ export function getThreePositionsAround(
 
   for (const [dr, dc] of directions) {
     if (isLiveThreeInDirection(board, row, col, dr, dc, player)) {
-      const linePositions = getLinePositions(board, row, col, dr, dc, player, 3);
+      // 收集这个方向上的棋子位置
+      const linePositions: Position[] = [];
+      let gapUsed = false;
+
+      // 向正方向查找
+      let i = 0;
+      while (i <= 5) {
+        const newRow = row + dr * i;
+        const newCol = col + dc * i;
+        if (!isValidPosition(newRow, newCol)) break;
+        const cell = board[newRow]?.[newCol];
+        if (cell === player) {
+          linePositions.push({ row: newRow, col: newCol });
+        } else if (cell === null && !gapUsed) {
+          gapUsed = true;
+        } else {
+          break;
+        }
+        i++;
+      }
+
+      // 向反方向查找
+      gapUsed = false;
+      let j = 1;
+      while (j <= 5) {
+        const newRow = row - dr * j;
+        const newCol = col - dc * j;
+        if (!isValidPosition(newRow, newCol)) break;
+        const cell = board[newRow]?.[newCol];
+        if (cell === player) {
+          linePositions.push({ row: newRow, col: newCol });
+        } else if (cell === null && !gapUsed) {
+          gapUsed = true;
+        } else {
+          break;
+        }
+        j++;
+      }
+
       positions.push(...linePositions);
     }
   }
 
-  return removeDuplicates(positions);
+  // 去重
+  const seen = new Set<string>();
+  const result: Position[] = [];
+  for (const pos of positions) {
+    const key = `${pos.row}-${pos.col}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(pos);
+    }
+  }
+  return result;
 }

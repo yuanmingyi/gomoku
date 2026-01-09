@@ -154,6 +154,8 @@ const makeMove = (row: number, col: number) => {
   if (checkWin(board.value, row, col, currentPlayer.value)) {
     gameOver.value = true;
     winner.value = currentPlayer.value;
+    const winnerName = currentPlayer.value === 'black' ? '黑棋' : '白棋';
+    alert(`🎉 ${winnerName}获胜！`);
     return;
   }
 
@@ -161,6 +163,7 @@ const makeMove = (row: number, col: number) => {
   if (isBoardFull(board.value)) {
     gameOver.value = true;
     winner.value = null;
+    alert('🤝 平局！棋盘已满，双方势均力敌！');
     return;
   }
 

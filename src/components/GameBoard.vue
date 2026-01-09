@@ -42,7 +42,7 @@
               <div v-if="cell" class="piece" :class="cell">
                 <div class="piece-inner"></div>
               </div>
-              <div v-else-if="showForbidden && isForbiddenMove(rowIndex, colIndex)" class="forbidden-mark">
+              <div v-else-if="showForbidden && currentPlayer === 'black' && isForbiddenMove(rowIndex, colIndex)" class="forbidden-mark">
                 ✕
               </div>
             </div>
