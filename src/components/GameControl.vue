@@ -79,6 +79,9 @@
         </div>
 
         <div class="actions-card">
+          <button class="action-btn undo" @click="handleUndo" :disabled="!canUndo">
+            ↩️ 悔棋
+          </button>
           <button class="action-btn restart" @click="restartGame">
             🔄 重新开始
           </button>
@@ -103,6 +106,7 @@ const props = defineProps<{
   playerColor: PlayerColor;
   isAITurn?: boolean;
   isAIThinking?: boolean;
+  canUndo?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -110,6 +114,7 @@ const emit = defineEmits<{
   (e: 'startGame'): void;
   (e: 'restartGame'): void;
   (e: 'quitGame'): void;
+  (e: 'undoMove'): void;
 }>();
 
 const selectedColor = ref<PlayerColor | null>(null);
@@ -140,6 +145,10 @@ const quitGame = () => {
   selectedColor.value = null;
   emit('quitGame');
 };
+
+const handleUndo = () => {
+  emit('undoMove');
+};
 </script>
 
 <style scoped>
@@ -153,6 +162,9 @@ const quitGame = () => {
   border-radius: 20px;
   padding: 24px;
   box-shadow: 0 10px 30px rgba(253, 203, 110, 0.3);
+  min-height: 600px;
+  display: flex;
+  flex-direction: column;
 }
 
 .header {
@@ -180,6 +192,7 @@ const quitGame = () => {
   display: flex;
   flex-direction: column;
   gap: 20px;
+  flex: 1;
 }
 
 .setup-card,
@@ -288,14 +301,28 @@ const quitGame = () => {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  flex: 1;
 }
 
-.status-card,
 .actions-card {
+  margin-top: auto;
+}
+
+.status-card {
   background: white;
   border-radius: 16px;
   padding: 20px;
   box-shadow: 0 4px 12px rgba(253, 203, 110, 0.2);
+}
+
+.actions-card {
+  margin-top: auto;
+  background: white;
+  border-radius: 16px;
+  padding: 20px;
+  box-shadow: 0 4px 12px rgba(253, 203, 110, 0.2);
+  display: flex;
+  gap: 12px;
 }
 
 .turn-title {
@@ -422,11 +449,6 @@ const quitGame = () => {
   font-size: 14px;
 }
 
-.actions-card {
-  display: flex;
-  gap: 12px;
-}
-
 .action-btn {
   flex: 1;
   padding: 12px;
@@ -436,6 +458,21 @@ const quitGame = () => {
   font-weight: 600;
   cursor: pointer;
   transition: all 0.3s ease;
+}
+
+.action-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.action-btn.undo {
+  background: linear-gradient(135deg, #a29bfe 0%, #6c5ce7 100%);
+  color: white;
+}
+
+.action-btn.undo:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(108, 92, 231, 0.3);
 }
 
 .action-btn.restart {

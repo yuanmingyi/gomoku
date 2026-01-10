@@ -9,10 +9,12 @@
         :playerColor="playerColor"
         :isAITurn="isAITurn"
         :isAIThinking="isAIThinking"
+        :canUndo="canUndo"
         @selectColor="handleSelectColor"
         @startGame="handleStartGame"
         @restartGame="handleRestartGame"
         @quitGame="handleQuitGame"
+        @undoMove="undoMove"
       />
 
       <div v-if="gameStarted" class="game-section">
@@ -59,11 +61,24 @@ const lastMove = ref<Position | null>(null);
 const showForbidden = ref(true);
 const isAIThinking = ref(false);
 
+// 游戏历史记录（用于悔棋）
+interface GameHistoryState {
+  board: PieceType[][];
+  currentPlayer: PlayerColor;
+  gameOver: boolean;
+  winner: PlayerColor | null;
+  lastMove: Position | null;
+}
+const gameHistory = ref<GameHistoryState[]>([]);
+
 // AI的颜色
 const aiColor = computed(() => getOpponent(playerColor.value));
 
 // 是否是AI的回合
 const isAITurn = computed(() => currentPlayer.value === aiColor.value && gameStarted.value && !gameOver.value);
+
+// 是否可以悔棋
+const canUndo = computed(() => gameHistory.value.length > 0 && gameStarted.value);
 
 const handleSelectColor = (color: PlayerColor) => {
   playerColor.value = color;
@@ -90,6 +105,7 @@ const resetGame = () => {
   winner.value = null;
   lastMove.value = null;
   isAIThinking.value = false;
+  gameHistory.value = []; // 清空历史记录
 
   // 如果玩家选择白棋，AI（黑棋）先手
   if (playerColor.value === 'white') {
@@ -107,6 +123,15 @@ const handleMove = (row: number, col: number) => {
 
 // 执行落子
 const makeMove = (row: number, col: number) => {
+  // 保存当前状态到历史记录（深拷贝）
+  gameHistory.value.push({
+    board: board.value.map(row => [...row]),
+    currentPlayer: currentPlayer.value,
+    gameOver: gameOver.value,
+    winner: winner.value,
+    lastMove: lastMove.value ? { ...lastMove.value } : null
+  });
+
   if (board.value[row]) {
     board.value[row][col] = currentPlayer.value;
   }
@@ -189,6 +214,37 @@ const makeAIMove = () => {
 
     isAIThinking.value = false;
   }, 300);
+};
+
+// 悔棋
+const undoMove = () => {
+  // 如果没有历史记录，不能悔棋
+  if (gameHistory.value.length === 0) return;
+
+  // 如果是AI回合，取消AI的思考
+  if (isAITurn.value) {
+    isAIThinking.value = false;
+  }
+
+  // 悔棋需要撤销2步：AI的落子 + 玩家的落子
+  // 这样才能回到玩家上一次落子之前的状态
+  let stepsToUndo = 2;
+
+  // 如果历史记录不足2步，则只撤销可用的步数
+  if (gameHistory.value.length < stepsToUndo) {
+    stepsToUndo = gameHistory.value.length;
+  }
+
+  for (let i = 0; i < stepsToUndo; i++) {
+    const previousState = gameHistory.value.pop();
+    if (previousState) {
+      board.value = previousState.board;
+      currentPlayer.value = previousState.currentPlayer;
+      gameOver.value = previousState.gameOver;
+      winner.value = previousState.winner;
+      lastMove.value = previousState.lastMove;
+    }
+  }
 };
 </script>
 
