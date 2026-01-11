@@ -3,7 +3,7 @@ import { isValidPosition, isEmptyPosition, getOpponent, checkWin, checkForbidden
 
 const BOARD_SIZE = 15;
 const SEARCH_DEPTH = 4; // 搜索深度
-const MAX_CANDIDATES = 8; // 每层评估的候选位置数
+const MAX_CANDIDATES = 10; // 每层评估的候选位置数
 
 // 评估分数常量
 const SCORE_WIN = 100000000;
@@ -14,6 +14,21 @@ const SCORE_LIVE_THREE = 10000;
 const SCORE_SLEEP_THREE = 1000;
 const SCORE_LIVE_TWO = 100;
 const SCORE_SLEEP_TWO = 10;
+
+// 新增：组合威胁分数
+const SCORE_THREE_FOUR = 20000000; // 三四组合（一三一四）
+const SCORE_THREE_THREE_WHITE = 15000000; // 白棋三三（非禁手）
+const SCORE_FOUR_FOUR_WHITE = 15000000; // 白棋四四（非禁手）
+
+// 防守权重：阻止对手获胜的优先级
+const DEFENSE_MULTIPLIER = 1.5; // 防守权重更高
+const SCORE_OPPONENT_FIVE = 50000000; // 对手即将五连，必须防守
+const SCORE_OPPONENT_LIVE_FOUR = 30000000; // 对手活四，必须立即防守
+const SCORE_OPPONENT_RUSH_FOUR = 5000000; // 对手冲四，需要防守
+const SCORE_OPPONENT_LIVE_THREE = 500000; // 对手活三，值得关注
+
+// 方向数组
+const DIRECTIONS: Array<[number, number]> = [[0, 1], [1, 0], [1, 1], [1, -1]];
 
 // 模式类型
 interface Pattern {
@@ -27,6 +42,16 @@ interface CandidateMove {
   score: number;
   attackScore: number;
   defenseScore: number;
+  multiThreatBonus: number; // 多重威胁奖励
+}
+
+// 威胁统计
+interface ThreatCount {
+  liveFours: number;      // 活四数量
+  rushFours: number;      // 冲四数量
+  liveThrees: number;     // 活三数量
+  totalThreats: number;   // 总威胁数
+  isForcingWin: boolean;  // 是否形成必胜（三四、三三、四四）
 }
 
 // AI选择最佳位置
@@ -43,20 +68,73 @@ export function getAIMove(board: PieceType[][], aiColor: PlayerColor): Position 
     return findCenterMove(board);
   }
 
-  // 检查是否有必胜位置
+  // ===== 紧急胜负判断（0-1步）=====
+
+  // 1. AI现在能五连 → 立即获胜
   for (const c of candidates) {
     if (c.attackScore >= SCORE_FIVE) {
       return c.pos;
     }
   }
 
-  // 检查是否需要紧急防守（对手有活四）
+  // 2. 对手下一步能五连 → 必须防守（否则下回合对手就赢）
   for (const c of candidates) {
-    if (c.defenseScore >= SCORE_LIVE_FOUR) {
+    if (c.defenseScore >= SCORE_OPPONENT_FIVE) {
       return c.pos;
     }
   }
 
+  // 3. 对手有活四 → 必须立即防守（对手下回合就赢，优先于AI的任何进攻）
+  // 原因：即使AI有活四或活三，对手先走一步就能五连获胜
+  for (const c of candidates) {
+    if (c.defenseScore >= SCORE_OPPONENT_LIVE_FOUR) {
+      return c.pos;
+    }
+  }
+
+  // ===== 强威胁创造（对手没有立即获胜手段时）=====
+
+  // 4. AI多重威胁必胜（三四、三三白、四四白）
+  // 这些组合让对手无法同时防守所有威胁，是极强的攻击手段
+  const multiThreatThreshold = Math.min(SCORE_THREE_FOUR, SCORE_THREE_THREE_WHITE, SCORE_FOUR_FOUR_WHITE);
+  for (const c of candidates) {
+    if (c.multiThreatBonus >= multiThreatThreshold) {
+      return c.pos;
+    }
+  }
+
+  // 5. AI能形成活四 → 仅次于多重威胁
+  // 活四几乎必胜（对手只能挡一边）
+  for (const c of candidates) {
+    if (c.attackScore >= SCORE_LIVE_FOUR) {
+      return c.pos;
+    }
+  }
+
+  // ===== 次级攻防 =====
+
+  // 6. AI能形成冲四
+  for (const c of candidates) {
+    if (c.attackScore >= SCORE_RUSH_FOUR) {
+      return c.pos;
+    }
+  }
+
+  // 7. 对手有冲四 → 需要防守
+  for (const c of candidates) {
+    if (c.defenseScore >= SCORE_OPPONENT_RUSH_FOUR) {
+      return c.pos;
+    }
+  }
+
+  // 8. AI能形成活三 → 重要的进攻手段
+  for (const c of candidates) {
+    if (c.attackScore >= SCORE_LIVE_THREE) {
+      return c.pos;
+    }
+  }
+
+  // ===== 深度搜索 =====
   // Minimax搜索最佳位置
   let bestScore = -Infinity;
   let bestMove: Position | null = null;
@@ -73,7 +151,7 @@ export function getAIMove(board: PieceType[][], aiColor: PlayerColor): Position 
       if (forbidden) continue;
     }
 
-    // 检查获胜
+    // 检查获胜（双重检查）
     if (checkWin(newBoard, pos.row, pos.col, aiColor)) {
       return pos;
     }
@@ -205,22 +283,52 @@ function getCandidateMoves(board: PieceType[][], player: PlayerColor): Candidate
       if (!hasNeighbor(board, row, col)) continue;
 
       const attackScore = evaluatePosition(board, row, col, player);
-      const defenseScore = evaluatePosition(board, row, col, opponent);
 
-      // 防守权重稍高
-      const score = Math.max(attackScore, defenseScore * 1.2);
+      // 防守分数：评估对手在这个位置下子能获得什么
+      // 需要转换为防守紧迫性分数
+      const opponentAttackScore = evaluatePosition(board, row, col, opponent);
+      const defenseScore = convertAttackScoreToDefenseUrgency(opponentAttackScore);
+
+      // 计算多重威胁奖励
+      const multiThreatBonus = calculateMultiThreatBonus(board, row, col, player);
+
+      // 防守权重稍高，多重威胁获得额外加分
+      const score = Math.max(attackScore, defenseScore) + multiThreatBonus;
 
       moves.push({
         pos: { row, col },
         score,
         attackScore,
-        defenseScore
+        defenseScore,
+        multiThreatBonus
       });
     }
   }
 
   moves.sort((a, b) => b.score - a.score);
   return moves;
+}
+
+// 将对手的攻击分数转换为防守紧迫性分数
+function convertAttackScoreToDefenseUrgency(opponentAttackScore: number): number {
+  // 如果对手能五连，这是最高优先级的防守
+  if (opponentAttackScore >= SCORE_FIVE) {
+    return SCORE_OPPONENT_FIVE;
+  }
+  // 如果对手能形成活四，必须立即防守
+  if (opponentAttackScore >= SCORE_LIVE_FOUR) {
+    return SCORE_OPPONENT_LIVE_FOUR;
+  }
+  // 如果对手能形成冲四，需要防守
+  if (opponentAttackScore >= SCORE_RUSH_FOUR) {
+    return SCORE_OPPONENT_RUSH_FOUR;
+  }
+  // 如果对手能形成活三，值得关注
+  if (opponentAttackScore >= SCORE_LIVE_THREE) {
+    return SCORE_OPPONENT_LIVE_THREE;
+  }
+  // 其他威胁按比例降低
+  return opponentAttackScore * DEFENSE_MULTIPLIER;
 }
 
 // 评估某个位置的得分
@@ -492,6 +600,98 @@ function evaluateGameState(board: PieceType[][]): {
 
   return { winner: null, isFull };
 }
+
+// ==================== 多重威胁检测 ====================
+
+// 计算多重威胁奖励（三四、三三、四四等必胜模式）
+function calculateMultiThreatBonus(
+  board: PieceType[][],
+  row: number,
+  col: number,
+  player: PlayerColor
+): number {
+  // 模拟落子
+  const boardCopy = board.map(r => [...r]);
+  if (boardCopy[row]) {
+    boardCopy[row][col] = player;
+  }
+
+  // 统计四个方向的威胁
+  const threats = countThreatsInAllDirections(boardCopy, row, col, player);
+
+  // 五连直接返回最高分
+  if (threats.liveFours >= 1) {
+    return SCORE_FIVE; // 已经形成五连（或即将形成）
+  }
+
+  // 白棋：三三、四四是必胜模式（非禁手）
+  if (player === 'white') {
+    if (threats.liveThrees >= 2) {
+      return SCORE_THREE_THREE_WHITE; // 白棋双三必胜
+    }
+    if (threats.rushFours >= 2) {
+      return SCORE_FOUR_FOUR_WHITE; // 白棋双四必胜
+    }
+  }
+
+  // 黑棋：三四是必胜模式（三三和四四是禁手，不能走）
+  if (player === 'black') {
+    // 三四组合：一个活三 + 一个四（活四或冲四）
+    if (threats.liveThrees >= 1 && (threats.liveFours >= 1 || threats.rushFours >= 1)) {
+      // 需要检查这不是禁手
+      const forbidden = checkForbiddenMove(board, row, col, 'black');
+      if (!forbidden) {
+        return SCORE_THREE_FOUR;
+      }
+    }
+  } else {
+    // 白棋三四组合
+    if (threats.liveThrees >= 1 && (threats.liveFours >= 1 || threats.rushFours >= 1)) {
+      return SCORE_THREE_FOUR;
+    }
+  }
+
+  // 多重威胁加分（虽然不是必胜，但很有威胁）
+  let bonus = 0;
+  if (threats.liveThrees >= 2) {
+    bonus += SCORE_LIVE_THREE * 0.5; // 双活三加分
+  }
+  if (threats.rushFours >= 1 && threats.liveThrees >= 1) {
+    bonus += SCORE_RUSH_FOUR * 0.3; // 四三组合加分
+  }
+
+  return bonus;
+}
+
+// 统计某个位置在所有方向的威胁数量
+function countThreatsInAllDirections(
+  board: PieceType[][],
+  row: number,
+  col: number,
+  player: PlayerColor
+): ThreatCount {
+  let liveFours = 0;
+  let rushFours = 0;
+  let liveThrees = 0;
+
+  for (const [dr, dc] of DIRECTIONS) {
+    const pattern = analyzePattern(board, row, col, dr, dc, player);
+    if (pattern.type === 'liveFour') liveFours++;
+    else if (pattern.type === 'rushFour' || pattern.type === 'jumpFour') rushFours++;
+    else if (pattern.type === 'liveThree' || pattern.type === 'jumpThree') liveThrees++;
+  }
+
+  const totalThreats = liveFours + rushFours + liveThrees;
+  const isForcingWin =
+    liveFours >= 1 ||
+    rushFours >= 2 ||
+    (player === 'white' && liveThrees >= 2) ||
+    (player === 'white' && rushFours >= 2);
+
+  return { liveFours, rushFours, liveThrees, totalThreats, isForcingWin };
+}
+
+// ==================== 原有函数继续 ====================
 
 // 检查棋盘是否为空
 function isBoardEmpty(board: PieceType[][]): boolean {
