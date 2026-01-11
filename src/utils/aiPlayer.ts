@@ -1,7 +1,227 @@
 import type { PieceType, PlayerColor, Position } from '../types/game';
-import { isValidPosition, isEmptyPosition, getOpponent } from './gameLogic';
+import { isValidPosition, isEmptyPosition, getOpponent, checkWin, checkForbiddenMove } from './gameLogic';
 
 const BOARD_SIZE = 15;
+const SEARCH_DEPTH = 4; // 搜索深度
+const MAX_CANDIDATES = 8; // 每层评估的候选位置数
+
+// 评估分数常量
+const SCORE_WIN = 100000000;
+const SCORE_FIVE = 10000000;
+const SCORE_LIVE_FOUR = 1000000;
+const SCORE_RUSH_FOUR = 100000;
+const SCORE_LIVE_THREE = 10000;
+const SCORE_SLEEP_THREE = 1000;
+const SCORE_LIVE_TWO = 100;
+const SCORE_SLEEP_TWO = 10;
+
+// 模式类型
+interface Pattern {
+  score: number;
+  type: string;
+}
+
+// 候选移动
+interface CandidateMove {
+  pos: Position;
+  score: number;
+  attackScore: number;
+  defenseScore: number;
+}
+
+// AI选择最佳位置
+export function getAIMove(board: PieceType[][], aiColor: PlayerColor): Position | null {
+  // 第一手：如果棋盘为空，下在中心
+  if (isBoardEmpty(board)) {
+    return { row: 7, col: 7 };
+  }
+
+  const opponent = getOpponent(aiColor);
+  const candidates = getCandidateMoves(board, aiColor);
+
+  if (candidates.length === 0) {
+    return findCenterMove(board);
+  }
+
+  // 检查是否有必胜位置
+  for (const c of candidates) {
+    if (c.attackScore >= SCORE_FIVE) {
+      return c.pos;
+    }
+  }
+
+  // 检查是否需要紧急防守（对手有活四）
+  for (const c of candidates) {
+    if (c.defenseScore >= SCORE_LIVE_FOUR) {
+      return c.pos;
+    }
+  }
+
+  // Minimax搜索最佳位置
+  let bestScore = -Infinity;
+  let bestMove: Position | null = null;
+
+  for (const candidate of candidates.slice(0, MAX_CANDIDATES)) {
+    const { pos } = candidate;
+
+    const newBoard = simulateMove(board, pos.row, pos.col, aiColor);
+    if (!newBoard) continue;
+
+    // 黑棋禁手检查
+    if (aiColor === 'black') {
+      const forbidden = checkForbiddenMove(newBoard, pos.row, pos.col, 'black');
+      if (forbidden) continue;
+    }
+
+    // 检查获胜
+    if (checkWin(newBoard, pos.row, pos.col, aiColor)) {
+      return pos;
+    }
+
+    const score = minimax(newBoard, SEARCH_DEPTH - 1, -Infinity, Infinity, false, aiColor, opponent);
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestMove = pos;
+    }
+  }
+
+  return bestMove || candidates[0]?.pos || null;
+}
+
+// Minimax算法 + Alpha-Beta剪枝
+function minimax(
+  board: PieceType[][],
+  depth: number,
+  alpha: number,
+  beta: number,
+  isMaximizing: boolean,
+  aiColor: PlayerColor,
+  currentColor: PlayerColor
+): number {
+  // 检查终局状态
+  const gameState = evaluateGameState(board);
+  if (gameState.winner) {
+    return gameState.winner === aiColor ? SCORE_WIN : -SCORE_WIN;
+  }
+  if (gameState.isFull) {
+    return 0;
+  }
+
+  // 达到搜索深度
+  if (depth === 0) {
+    return evaluateBoard(board, aiColor);
+  }
+
+  const candidates = getCandidateMoves(board, currentColor);
+
+  if (candidates.length === 0) {
+    return evaluateBoard(board, aiColor);
+  }
+
+  const searchCandidates = candidates.slice(0, MAX_CANDIDATES);
+
+  if (isMaximizing) {
+    let maxEval = -Infinity;
+    for (const candidate of searchCandidates) {
+      const { pos } = candidate;
+      const newBoard = simulateMove(board, pos.row, pos.col, currentColor);
+      if (!newBoard) continue;
+
+      // 黑棋禁手检查
+      if (currentColor === 'black') {
+        const forbidden = checkForbiddenMove(newBoard, pos.row, pos.col, 'black');
+        if (forbidden) continue;
+      }
+
+      // 检查获胜
+      if (checkWin(newBoard, pos.row, pos.col, currentColor)) {
+        return currentColor === aiColor ? SCORE_WIN : -SCORE_WIN;
+      }
+
+      const evalScore = minimax(
+        newBoard,
+        depth - 1,
+        alpha,
+        beta,
+        false,
+        aiColor,
+        getOpponent(currentColor)
+      );
+
+      maxEval = Math.max(maxEval, evalScore);
+      alpha = Math.max(alpha, evalScore);
+      if (beta <= alpha) break; // Beta剪枝
+    }
+    return maxEval === -Infinity ? evaluateBoard(board, aiColor) : maxEval;
+  } else {
+    let minEval = Infinity;
+    for (const candidate of searchCandidates) {
+      const { pos } = candidate;
+      const newBoard = simulateMove(board, pos.row, pos.col, currentColor);
+      if (!newBoard) continue;
+
+      // 黑棋禁手检查
+      if (currentColor === 'black') {
+        const forbidden = checkForbiddenMove(newBoard, pos.row, pos.col, 'black');
+        if (forbidden) {
+          // 黑棋下禁手，对AI有利
+          minEval = Math.min(minEval, SCORE_WIN);
+          continue;
+        }
+      }
+
+      // 检查获胜
+      if (checkWin(newBoard, pos.row, pos.col, currentColor)) {
+        return currentColor === aiColor ? SCORE_WIN : -SCORE_WIN;
+      }
+
+      const evalScore = minimax(
+        newBoard,
+        depth - 1,
+        alpha,
+        beta,
+        true,
+        aiColor,
+        getOpponent(currentColor)
+      );
+
+      minEval = Math.min(minEval, evalScore);
+      beta = Math.min(beta, evalScore);
+      if (beta <= alpha) break; // Alpha剪枝
+    }
+    return minEval === Infinity ? evaluateBoard(board, aiColor) : minEval;
+  }
+}
+
+// 获取候选移动
+function getCandidateMoves(board: PieceType[][], player: PlayerColor): CandidateMove[] {
+  const moves: CandidateMove[] = [];
+  const opponent = getOpponent(player);
+
+  for (let row = 0; row < BOARD_SIZE; row++) {
+    for (let col = 0; col < BOARD_SIZE; col++) {
+      if (!isEmptyPosition(board, row, col)) continue;
+      if (!hasNeighbor(board, row, col)) continue;
+
+      const attackScore = evaluatePosition(board, row, col, player);
+      const defenseScore = evaluatePosition(board, row, col, opponent);
+
+      // 防守权重稍高
+      const score = Math.max(attackScore, defenseScore * 1.2);
+
+      moves.push({
+        pos: { row, col },
+        score,
+        attackScore,
+        defenseScore
+      });
+    }
+  }
+
+  moves.sort((a, b) => b.score - a.score);
+  return moves;
+}
 
 // 评估某个位置的得分
 function evaluatePosition(
@@ -12,184 +232,313 @@ function evaluatePosition(
 ): number {
   if (!isEmptyPosition(board, row, col)) return 0;
 
-  const opponent = getOpponent(player);
-  let score = 0;
-
-  // 创建board的深拷贝，避免直接修改Vue响应式对象
   const boardCopy = board.map(r => [...r]);
-
-  // 临时放置棋子
   if (boardCopy[row]) {
     boardCopy[row][col] = player;
   }
 
-  // 检查四个方向
   const directions: Array<[number, number]> = [[0, 1], [1, 0], [1, 1], [1, -1]];
+  let maxScore = 0;
 
   for (const [dr, dc] of directions) {
-    const { count, openEnds } = countLine(boardCopy, row, col, dr, dc, player);
-    score += getLineScore(count, openEnds, true);
+    const pattern = analyzePattern(boardCopy, row, col, dr, dc, player);
+    maxScore = Math.max(maxScore, pattern.score);
   }
 
-  // 同时评估阻挡对手的重要性
-  if (boardCopy[row]) {
-    boardCopy[row][col] = opponent;
-  }
-  let blockScore = 0;
-  for (const [dr, dc] of directions) {
-    const { count, openEnds } = countLine(boardCopy, row, col, dr, dc, opponent);
-    blockScore += getLineScore(count, openEnds, false);
-  }
-
-  // 进攻和防守的权重
-  score = score * 1.0 + blockScore * 0.9;
-
-  // 位置优势：越靠近中心越好
-  const centerDist = Math.abs(row - 7) + Math.abs(col - 7);
-  score += (14 - centerDist) * 2;
-
-  return score;
+  return maxScore;
 }
 
-// 计算某个方向的连子数和开放端
-function countLine(
+// 分析某个方向的棋型
+function analyzePattern(
   board: PieceType[][],
   row: number,
   col: number,
   dr: number,
   dc: number,
   player: PlayerColor
-): { count: number; openEnds: number } {
+): Pattern {
+  const line = getLine(board, row, col, dr, dc, player);
+  const { count, openEnds, spaceAfter } = line;
+
+  // 五连
+  if (count >= 5) return { score: SCORE_FIVE, type: 'five' };
+
+  // 活四
+  if (count === 4 && openEnds === 2) {
+    return { score: SCORE_LIVE_FOUR, type: 'liveFour' };
+  }
+
+  // 冲四
+  if (count === 4 && openEnds === 1) {
+    return { score: SCORE_RUSH_FOUR, type: 'rushFour' };
+  }
+
+  // 跳四（能形成活四）
+  if (count === 3 && openEnds === 2 && spaceAfter) {
+    return { score: SCORE_RUSH_FOUR * 0.8, type: 'jumpFour' };
+  }
+
+  // 活三
+  if (count === 3 && openEnds === 2) {
+    return { score: SCORE_LIVE_THREE, type: 'liveThree' };
+  }
+
+  // 眠三
+  if (count === 3 && openEnds === 1) {
+    return { score: SCORE_SLEEP_THREE, type: 'sleepThree' };
+  }
+
+  // 跳三
+  if (count === 2 && openEnds === 2 && spaceAfter) {
+    return { score: SCORE_SLEEP_THREE * 0.5, type: 'jumpThree' };
+  }
+
+  // 活二
+  if (count === 2 && openEnds === 2) {
+    return { score: SCORE_LIVE_TWO, type: 'liveTwo' };
+  }
+
+  // 眠二
+  if (count === 2 && openEnds === 1) {
+    return { score: SCORE_SLEEP_TWO, type: 'sleepTwo' };
+  }
+
+  return { score: 0, type: 'none' };
+}
+
+// 获取某个方向的连线信息
+function getLine(
+  board: PieceType[][],
+  row: number,
+  col: number,
+  dr: number,
+  dc: number,
+  player: PlayerColor
+): { count: number; openEnds: number; spaceAfter: boolean } {
   let count = 1;
   let openEnds = 0;
+  let spaceAfter = false;
 
   // 正方向
   let i = 1;
-  let blocked = false;
-  while (i < 5) {
+  let foundEmpty = false;
+  while (i <= 6) {
     const newRow = row + dr * i;
     const newCol = col + dc * i;
-    if (!isValidPosition(newRow, newCol)) {
-      blocked = true;
-      break;
-    }
+    if (!isValidPosition(newRow, newCol)) break;
+
     const cell = board[newRow]?.[newCol];
     if (cell === player) {
+      if (foundEmpty) break;
       count++;
     } else if (cell === null) {
-      openEnds++;
-      break;
+      if (!foundEmpty) {
+        foundEmpty = true;
+        // 检查空位后面是否还有空间
+        const nextRow = row + dr * (i + 1);
+        const nextCol = col + dc * (i + 1);
+        if (isValidPosition(nextRow, nextCol) && board[nextRow]?.[nextCol] === null) {
+          spaceAfter = true;
+        }
+      } else {
+        break;
+      }
     } else {
-      blocked = true;
       break;
     }
     i++;
   }
-  if (!blocked && i < 5) openEnds++;
+
+  if (!foundEmpty && i <= 6) {
+    const nextRow = row + dr * i;
+    const nextCol = col + dc * i;
+    if (isValidPosition(nextRow, nextCol) && board[nextRow]?.[nextCol] === null) {
+      openEnds++;
+    }
+  } else if (foundEmpty) {
+    openEnds++;
+  }
 
   // 反方向
   let j = 1;
-  blocked = false;
-  while (j < 5) {
+  foundEmpty = false;
+  while (j <= 6) {
     const newRow = row - dr * j;
     const newCol = col - dc * j;
-    if (!isValidPosition(newRow, newCol)) {
-      blocked = true;
-      break;
-    }
+    if (!isValidPosition(newRow, newCol)) break;
+
     const cell = board[newRow]?.[newCol];
     if (cell === player) {
+      if (foundEmpty) break;
       count++;
     } else if (cell === null) {
-      openEnds++;
-      break;
+      if (!foundEmpty) {
+        foundEmpty = true;
+        const nextRow = row - dr * (j + 1);
+        const nextCol = col - dc * (j + 1);
+        if (isValidPosition(nextRow, nextCol) && board[nextRow]?.[nextCol] === null) {
+          spaceAfter = spaceAfter || true;
+        }
+      } else {
+        break;
+      }
     } else {
-      blocked = true;
       break;
     }
     j++;
   }
-  if (!blocked && j < 5) openEnds++;
 
-  return { count, openEnds };
+  if (!foundEmpty && j <= 6) {
+    const nextRow = row - dr * j;
+    const nextCol = col - dc * j;
+    if (isValidPosition(nextRow, nextCol) && board[nextRow]?.[nextCol] === null) {
+      openEnds++;
+    }
+  } else if (foundEmpty) {
+    openEnds++;
+  }
+
+  return { count, openEnds, spaceAfter };
 }
 
-// 根据连子数和开放端计算分数
-function getLineScore(count: number, openEnds: number, isAttack: boolean): number {
-  if (count >= 5) return isAttack ? 1000000 : 900000; // 必胜/必防
-  if (count === 4) {
-    if (openEnds === 2) return isAttack ? 100000 : 80000; // 活四
-    if (openEnds === 1) return isAttack ? 10000 : 50000; // 冲四
+// 评估棋盘整体局面
+function evaluateBoard(board: PieceType[][], aiColor: PlayerColor): number {
+  let aiScore = 0;
+  let opponentScore = 0;
+  const opponent = getOpponent(aiColor);
+
+  for (let row = 0; row < BOARD_SIZE; row++) {
+    for (let col = 0; col < BOARD_SIZE; col++) {
+      const cell = board[row]?.[col];
+      if (cell === aiColor) {
+        aiScore += evaluatePieceAt(board, row, col, aiColor);
+      } else if (cell === opponent) {
+        opponentScore += evaluatePieceAt(board, row, col, opponent);
+      }
+    }
   }
-  if (count === 3) {
-    if (openEnds === 2) return isAttack ? 5000 : 3000; // 活三
-    if (openEnds === 1) return isAttack ? 500 : 400; // 眠三
-  }
-  if (count === 2) {
-    if (openEnds === 2) return isAttack ? 200 : 100; // 活二
-    if (openEnds === 1) return isAttack ? 50 : 30; // 眠二
-  }
-  if (count === 1) {
-    if (openEnds === 2) return isAttack ? 10 : 5;
-  }
-  return 0;
+
+  // 中心位置加分
+  const centerBonus = evaluateCenterControl(board, aiColor) - evaluateCenterControl(board, opponent);
+
+  // 防守权重稍高
+  return (aiScore - opponentScore * 1.1) + centerBonus * 10;
 }
 
-// AI选择最佳位置
-export function getAIMove(board: PieceType[][], aiColor: PlayerColor): Position | null {
-  let bestScore = -Infinity;
-  let bestMove: Position | null = null;
-  const moves: Array<{ pos: Position; score: number }> = [];
+// 评估棋子价值
+function evaluatePieceAt(
+  board: PieceType[][],
+  row: number,
+  col: number,
+  player: PlayerColor
+): number {
+  const directions: Array<[number, number]> = [[0, 1], [1, 0], [1, 1], [1, -1]];
+  let totalScore = 0;
 
-  // 第一手：如果棋盘为空，下在中心
-  let isEmpty = true;
-  for (let i = 0; i < BOARD_SIZE; i++) {
-    for (let j = 0; j < BOARD_SIZE; j++) {
-      if (board[i]![j] !== null) {
-        isEmpty = false;
+  for (const [dr, dc] of directions) {
+    const pattern = analyzePattern(board, row, col, dr, dc, player);
+    totalScore += pattern.score;
+  }
+
+  return totalScore;
+}
+
+// 评估中心控制
+function evaluateCenterControl(board: PieceType[][], player: PlayerColor): number {
+  let score = 0;
+  const center = 7;
+  const radius = 4;
+
+  for (let row = center - radius; row <= center + radius; row++) {
+    for (let col = center - radius; col <= center + radius; col++) {
+      if (row >= 0 && row < BOARD_SIZE && col >= 0 && col < BOARD_SIZE) {
+        if (board[row]?.[col] === player) {
+          const dist = Math.abs(row - center) + Math.abs(col - center);
+          score += (radius * 2 - dist) * 2;
+        }
+      }
+    }
+  }
+
+  return score;
+}
+
+// 评估游戏状态
+function evaluateGameState(board: PieceType[][]): {
+  winner: PlayerColor | null;
+  isFull: boolean;
+} {
+  for (let row = 0; row < BOARD_SIZE; row++) {
+    for (let col = 0; col < BOARD_SIZE; col++) {
+      const cell = board[row]?.[col];
+      if (cell !== null && cell !== undefined) {
+        if (checkWin(board, row, col, cell)) {
+          return { winner: cell, isFull: false };
+        }
+      }
+    }
+  }
+
+  let isFull = true;
+  for (let row = 0; row < BOARD_SIZE; row++) {
+    for (let col = 0; col < BOARD_SIZE; col++) {
+      if (board[row]?.[col] === null || board[row]?.[col] === undefined) {
+        isFull = false;
         break;
       }
     }
-    if (!isEmpty) break;
+    if (!isFull) break;
   }
 
-  if (isEmpty) {
-    return { row: 7, col: 7 };
-  }
-
-  // 评估所有可能的落子位置
-  for (let row = 0; row < BOARD_SIZE; row++) {
-    for (let col = 0; col < BOARD_SIZE; col++) {
-      if (isEmptyPosition(board, row, col)) {
-        // 只考虑周围有棋子的位置（优化性能）
-        if (!hasNeighbor(board, row, col)) continue;
-
-        const score = evaluatePosition(board, row, col, aiColor);
-        moves.push({ pos: { row, col }, score });
-
-        if (score > bestScore) {
-          bestScore = score;
-          bestMove = { row, col };
-        }
-      }
-    }
-  }
-
-  // 如果没有好的位置，下在中心附近的空位
-  if (bestMove === null) {
-    for (let row = 6; row <= 8; row++) {
-      for (let col = 6; col <= 8; col++) {
-        if (isEmptyPosition(board, row, col)) {
-          return { row, col };
-        }
-      }
-    }
-  }
-
-  return bestMove;
+  return { winner: null, isFull };
 }
 
-// 检查周围是否有棋子（用于优化搜索范围）
+// 检查棋盘是否为空
+function isBoardEmpty(board: PieceType[][]): boolean {
+  for (let row = 0; row < BOARD_SIZE; row++) {
+    for (let col = 0; col < BOARD_SIZE; col++) {
+      if (board[row]?.[col] !== null) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+// 模拟落子
+function simulateMove(
+  board: PieceType[][],
+  row: number,
+  col: number,
+  player: PlayerColor
+): PieceType[][] | null {
+  if (!isEmptyPosition(board, row, col)) return null;
+
+  const newBoard = board.map(r => [...r]);
+  if (newBoard[row]) {
+    newBoard[row][col] = player;
+  }
+  return newBoard;
+}
+
+// 查找中心附近的空位
+function findCenterMove(board: PieceType[][]): Position | null {
+  const center = 7;
+  for (let dist = 0; dist <= 3; dist++) {
+    for (let row = center - dist; row <= center + dist; row++) {
+      for (let col = center - dist; col <= center + dist; col++) {
+        if (row >= 0 && row < BOARD_SIZE && col >= 0 && col < BOARD_SIZE) {
+          if (isEmptyPosition(board, row, col)) {
+            return { row, col };
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+// 检查周围是否有棋子
 function hasNeighbor(board: PieceType[][], row: number, col: number, radius: number = 2): boolean {
   for (let dr = -radius; dr <= radius; dr++) {
     for (let dc = -radius; dc <= radius; dc++) {

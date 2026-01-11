@@ -367,7 +367,8 @@ function checkThreeThree(
   return threeCount >= 2;
 }
 
-// 检查特定方向是否形成活三（更精确的判断）
+// 检查特定方向是否形成活三
+// 活三定义：两端都开放的三子模式，且再下一子能形成活四
 function isLiveThreeInDirection(
   board: PieceType[][],
   row: number,
@@ -376,19 +377,251 @@ function isLiveThreeInDirection(
   dc: number,
   player: PlayerColor
 ): boolean {
-  // 检查连续活三
-  const continuous = countContinuous(board, row, col, dr, dc, player);
-  if (continuous.count === 3 && continuous.openEnds === 2) {
+  // 检查连续活三: ○●●●○
+  if (checkContinuousLiveThree(board, row, col, dr, dc, player)) {
     return true;
   }
 
-  // 检查跳过一个空位的活三
-  const withGap = countWithOneGap(board, row, col, dr, dc, player);
-  if (withGap.count === 3 && withGap.openEnds === 2) {
+  // 检查跳活三: ○●●○●○ 或 ○●○●●○
+  if (checkJumpLiveThree(board, row, col, dr, dc, player)) {
     return true;
   }
 
   return false;
+}
+
+// 检查连续活三 (○●●●○)
+function checkContinuousLiveThree(
+  board: PieceType[][],
+  row: number,
+  col: number,
+  dr: number,
+  dc: number,
+  player: PlayerColor
+): boolean {
+  // 正方向计数
+  let forwardCount = 0;
+  let i = 1;
+  while (i < 5) {
+    const newRow = row + dr * i;
+    const newCol = col + dc * i;
+    if (!isValidPosition(newRow, newCol)) break;
+    if (board[newRow]?.[newCol] === player) {
+      forwardCount++;
+    } else if (board[newRow]?.[newCol] === null) {
+      break;
+    } else {
+      return false; // 被对手阻挡
+    }
+    i++;
+  }
+
+  // 反方向计数
+  let backwardCount = 0;
+  let j = 1;
+  while (j < 5) {
+    const newRow = row - dr * j;
+    const newCol = col - dc * j;
+    if (!isValidPosition(newRow, newCol)) break;
+    if (board[newRow]?.[newCol] === player) {
+      backwardCount++;
+    } else if (board[newRow]?.[newCol] === null) {
+      break;
+    } else {
+      return false; // 被对手阻挡
+    }
+    j++;
+  }
+
+  const totalCount = forwardCount + backwardCount + 1;
+
+  // 必须恰好3个棋子
+  if (totalCount !== 3) {
+    return false;
+  }
+
+  // 检查两端是否开放
+  let openEnds = 0;
+
+  // 检查正方向外端
+  const afterForward = { row: row + dr * (forwardCount + 1), col: col + dc * (forwardCount + 1) };
+  if (isValidPosition(afterForward.row, afterForward.col) && board[afterForward.row]?.[afterForward.col] === null) {
+    openEnds++;
+  }
+
+  // 检查反方向外端
+  const afterBackward = { row: row - dr * (backwardCount + 1), col: col - dc * (backwardCount + 1) };
+  if (isValidPosition(afterBackward.row, afterBackward.col) && board[afterBackward.row]?.[afterBackward.col] === null) {
+    openEnds++;
+  }
+
+  return openEnds === 2;
+}
+
+// 检查跳活三 (○●●○●○ 或 ○●○●●○)
+function checkJumpLiveThree(
+  board: PieceType[][],
+  row: number,
+  col: number,
+  dr: number,
+  dc: number,
+  player: PlayerColor
+): boolean {
+  // 获取这个方向上的线（最多9个位置，中心是当前落子位置）
+  const line: Array<'piece' | 'empty' | 'blocked' | null> = [];
+
+  // 从-4到+4构建线
+  for (let i = -4; i <= 4; i++) {
+    const newRow = row + dr * i;
+    const newCol = col + dc * i;
+    if (!isValidPosition(newRow, newCol)) {
+      line.push(null); // 超出边界
+      continue;
+    }
+    const cell = board[newRow]?.[newCol];
+    if (cell === player) {
+      line.push('piece');
+    } else if (cell === null) {
+      line.push('empty');
+    } else {
+      line.push('blocked');
+    }
+  }
+
+  // 找到所有连续的piece（包括被empty隔开的）
+  // 检查是否有3个piece，且pattern匹配跳三
+  const pieceIndices = line
+    .map((v, i) => v === 'piece' ? i : -1)
+    .filter(i => i !== -1);
+
+  if (pieceIndices.length !== 3) {
+    return false;
+  }
+
+  // 检查pattern是否匹配跳三
+  // pieceIndices[i] 是第i个piece在line中的索引
+  // line数组索引0对应-4位置，索引4对应0位置（当前落子点）
+  const firstIdx = pieceIndices[0]!;
+  const lastIdx = pieceIndices[pieceIndices.length - 1]!;
+
+  // 检查两端是否开放
+  let openEnds = 0;
+
+  // 检查第一piece之前是否为empty
+  if (firstIdx > 0 && line[firstIdx - 1] === 'empty') {
+    openEnds++;
+  }
+
+  // 检查最后piece之后是否为empty
+  if (lastIdx < 8 && line[lastIdx + 1] === 'empty') {
+    openEnds++;
+  }
+
+  if (openEnds !== 2) {
+    return false;
+  }
+
+  // 检查pattern：必须是00-0或0-00（中间恰好一个空位）
+  const gaps: number[] = [];
+  for (let i = 0; i < pieceIndices.length - 1; i++) {
+    gaps.push(pieceIndices[i + 1]! - pieceIndices[i]! - 1);
+  }
+
+  // 必须恰好有一个空位的gap
+  const hasSingleGap = gaps.some(g => g === 1) && gaps.every(g => g <= 1);
+  if (!hasSingleGap) {
+    return false;
+  }
+
+  // 验证填补空位后能形成活四
+  return canBecomeLiveFourInLine(board, row, col, dr, dc, player);
+}
+
+// 检查填补空位后能否在该方向形成活四
+function canBecomeLiveFourInLine(
+  board: PieceType[][],
+  row: number,
+  col: number,
+  dr: number,
+  dc: number,
+  player: PlayerColor
+): boolean {
+  // 找到该方向上的所有空位
+  const emptyPositions: Array<{row: number, col: number}> = [];
+
+  for (let i = -4; i <= 4; i++) {
+    const newRow = row + dr * i;
+    const newCol = col + dc * i;
+    if (isValidPosition(newRow, newCol) && board[newRow]?.[newCol] === null) {
+      emptyPositions.push({ row: newRow, col: newCol });
+    }
+  }
+
+  // 对每个空位，模拟落子并检查是否能形成活四
+  for (const empty of emptyPositions) {
+    const newBoard = board.map(r => [...r]);
+    const boardRow = newBoard[empty.row];
+    if (boardRow) {
+      boardRow[empty.col] = player;
+    }
+
+    // 检查该方向是否形成活四
+    if (isLiveFourInDirection(newBoard, empty.row, empty.col, dr, dc, player)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+// 检查落子后是否在指定方向形成活四
+function isLiveFourInDirection(
+  board: PieceType[][],
+  row: number,
+  col: number,
+  dr: number,
+  dc: number,
+  player: PlayerColor
+): boolean {
+  let count = 1;
+  let openEnds = 0;
+
+  // 正方向
+  let i = 1;
+  while (i <= 5) {
+    const newRow = row + dr * i;
+    const newCol = col + dc * i;
+    if (!isValidPosition(newRow, newCol)) break;
+    if (board[newRow]?.[newCol] === player) {
+      count++;
+    } else if (board[newRow]?.[newCol] === null) {
+      openEnds++;
+      break;
+    } else {
+      break;
+    }
+    i++;
+  }
+
+  // 反方向
+  let j = 1;
+  while (j <= 5) {
+    const newRow = row - dr * j;
+    const newCol = col - dc * j;
+    if (!isValidPosition(newRow, newCol)) break;
+    if (board[newRow]?.[newCol] === player) {
+      count++;
+    } else if (board[newRow]?.[newCol] === null) {
+      openEnds++;
+      break;
+    } else {
+      break;
+    }
+    j++;
+  }
+
+  // 活四：4个棋子且两端都开放
+  return count === 4 && openEnds === 2;
 }
 
 // 获取所有禁手位置

@@ -33,7 +33,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import GameBoard from './components/GameBoard.vue';
 import GameControl from './components/GameControl.vue';
 import {
@@ -245,7 +245,112 @@ const undoMove = () => {
       lastMove.value = previousState.lastMove;
     }
   }
+
+  // 悔棋后，确保轮到玩家（不是AI）
+  // 因为撤销后的状态可能是AI的回合，但玩家需要重新落子
+  currentPlayer.value = playerColor.value;
 };
+
+// 打印棋盘状态到控制台
+const printBoardState = () => {
+  console.log('\n═══════════════════════════════════════════════════════════════');
+  console.log('📋 当前棋盘状态 (F2)');
+  console.log('═══════════════════════════════════════════════════════════════');
+  console.log(`游戏状态: ${gameStarted.value ? '进行中' : '未开始'}`);
+  console.log(`当前玩家: ${currentPlayer.value === 'black' ? '⚫ 黑棋' : '⚪ 白棋'}`);
+  console.log(`玩家颜色: ${playerColor.value === 'black' ? '⚫ 黑棋' : '⚪ 白棋'}`);
+  console.log(`游戏结束: ${gameOver.value ? '是' : '否'}`);
+  console.log(`获胜者: ${winner.value ? (winner.value === 'black' ? '⚫ 黑棋' : '⚪ 白棋') : '无'}`);
+  if (lastMove.value) {
+    console.log(`最后落子: (${lastMove.value.row}, ${lastMove.value.col})`);
+  }
+  console.log(`可悔棋步数: ${gameHistory.value.length}`);
+  console.log('');
+
+  // 打印棋盘
+  console.log('棋盘布局 (0-14):');
+  console.log('   0 1 2 3 4 5 6 7 8 9 0 1 2 3 4');
+
+  const blackPieces: Position[] = [];
+  const whitePieces: Position[] = [];
+
+  for (let r = 0; r < BOARD_SIZE; r++) {
+    let rowStr = `${r.toString().padStart(2)} `;
+    for (let c = 0; c < BOARD_SIZE; c++) {
+      const piece = board.value[r]?.[c];
+      if (piece === 'black') {
+        rowStr += '⚫';
+        blackPieces.push({ row: r, col: c });
+      } else if (piece === 'white') {
+        rowStr += '⚪';
+        whitePieces.push({ row: r, col: c });
+      } else {
+        rowStr += '·';
+      }
+      rowStr += ' ';
+    }
+    console.log(rowStr);
+  }
+
+  console.log('');
+  console.log('棋子位置列表:');
+  console.log(`⚫ 黑棋 (${blackPieces.length}个):`, blackPieces.map(p => `(${p.row},${p.col})`).join(', '));
+  console.log(`⚪ 白棋 (${whitePieces.length}个):`, whitePieces.map(p => `(${p.row},${p.col})`).join(', '));
+
+  // 如果游戏已开始且有最后落子，分析该位置的禁手情况
+  if (gameStarted.value && lastMove.value && currentPlayer.value === 'black' && !gameOver.value) {
+    console.log('');
+    console.log('最后落子位置分析:');
+    const { row, col } = lastMove.value;
+    const piece = board.value[row]?.[col];
+    if (piece === 'black') {
+      const forbidden = checkForbiddenMove(board.value, row, col, 'black');
+      if (forbidden) {
+        console.log(`  ❌ 禁手: ${forbidden.type}`);
+      } else {
+        console.log(`  ✅ 非禁手`);
+      }
+
+      // 检测长连
+      if (checkOverline(board.value, row, col, 'black')) {
+        console.log(`  🚨 检测到长连`);
+      }
+
+      // 检测四子
+      const fourPositions = getFourPositionsAround(board.value, row, col, 'black');
+      if (fourPositions.length > 0) {
+        console.log(`  4️⃣ 四子位置:`, fourPositions.map(p => `(${p.row},${p.col})`).join(', '));
+      }
+
+      // 检测活三
+      const threePositions = getThreePositionsAround(board.value, row, col, 'black');
+      if (threePositions.length > 0) {
+        console.log(`  3️⃣ 活三位置:`, threePositions.map(p => `(${p.row},${p.col})`).join(', '));
+      }
+    }
+  }
+
+  console.log('═══════════════════════════════════════════════════════════════\n');
+};
+
+// F2 键盘事件处理
+const handleKeyDown = (event: KeyboardEvent) => {
+  if (event.key === 'F2') {
+    event.preventDefault();
+    printBoardState();
+  }
+};
+
+// 组件挂载时添加事件监听
+onMounted(() => {
+  window.addEventListener('keydown', handleKeyDown);
+  console.log('💡 提示: 按 F2 键可以打印当前棋盘状态到控制台');
+});
+
+// 组件卸载时移除事件监听
+onUnmounted(() => {
+  window.removeEventListener('keydown', handleKeyDown);
+});
 </script>
 
 <style>
